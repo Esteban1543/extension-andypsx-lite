@@ -60,8 +60,8 @@ Tiene dos módulos independientes:
 - Detecta todos los `section[aria-label^="Raffle:"]`.
 - **Omite los raffles con contraseña**.
 - Omite los que ya participaste, no tienen botón o lo tienen deshabilitado.
-- Espera **5–10 s** antes del primer clic de cada tanda.
-- Espera **2–5 s** antes de cada clic siguiente de la misma tanda.
+- Espera **5–30 s** antes del primer clic de cada tanda.
+- Espera **5–10 s** antes de cada clic siguiente de la misma tanda.
 - Si la cola queda vacía y aparece otro raffle, vuelve a contar como primera
   tanda.
 - Hace clic con secuencia de ratón simulada: mover, pasar por encima, pulsar,
@@ -286,7 +286,7 @@ Para que nada se duerma con muchas pestañas o el perfil en segundo plano:
   puerto se cerró. Permiso `alarms` declarado en el manifest.
 - **`autoDiscardable: false`** en las pestañas objetivo: Chrome no las descarta
   por memoria (Memory Saver), así el DOM y la cola de raffles no se congelan.
-- **Esperas de raffles con `chrome.alarms`**: la espera de 5–10 s / 2–5 s se
+- **Esperas de raffles con `chrome.alarms`**: la espera de 5–30 s / 5–10 s se
   programa en el background (`wait:alarm`), no con `setTimeout` en la pestaña.
   En una pestaña en segundo plano los timers se ahogan (≥1 s, tras minutos a
   ~1/min); las alarmas no. Si la alarma falla o no responde (p. ej. el service
@@ -557,9 +557,9 @@ moverse, no se pulsa. Así el clic indetectable nunca cae en otro botón.
 **Pestañas ocultas o minimizadas:** cada comando de input hacia un renderer
 oculto puede bloquear ~5 s si se espera su confirmación, así que en ese caso
 el background despacha los eventos en pipeline (orden garantizado) y la
-verificación de impacto usa una ventana mayor (12 s). Medido con la pestaña
-oculta >5 min: clic confiable en ~10 s desde que aparece el raffle, un solo
-clic, dentro del botón.
+verificación de impacto usa una ventana mayor (12 s). El clic confiable llega
+en la espera configurada (5–30 s en la primera tanda) más unos segundos: un
+solo clic, dentro del botón.
 
 Trade-offs:
 

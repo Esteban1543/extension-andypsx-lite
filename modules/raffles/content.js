@@ -14,8 +14,8 @@ const SCAN_DELAY_MS = 150;
 // cambio mantenía la CPU al 100%.
 const SCAN_MIN_INTERVAL_MS = 1000;
 const SCAN_REPORT_MS = 60000;
-const FIRST_CLICK_DELAY_MS = { min: 5000, max: 10000 };
-const NEXT_CLICK_DELAY_MS = { min: 2000, max: 5000 };
+const FIRST_CLICK_DELAY_MS = { min: 5000, max: 30000 };
+const NEXT_CLICK_DELAY_MS = { min: 5000, max: 10000 };
 
 let activeState = null;
 

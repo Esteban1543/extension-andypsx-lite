@@ -33,13 +33,13 @@ primer clic.
 ## Esperas
 
 ```js
-FIRST_CLICK_DELAY_MS = { min: 5000, max: 10000 };
-NEXT_CLICK_DELAY_MS = { min: 2000, max: 5000 };
+FIRST_CLICK_DELAY_MS = { min: 5000, max: 30000 };
+NEXT_CLICK_DELAY_MS = { min: 5000, max: 10000 };
 ```
 
-- Primer clic de cada tanda: **5–10 s**.
-- Clics siguientes de la misma tanda: **2–5 s**.
-- Si se abren 5 raffles a la vez: primero 5–10 s, los otros cuatro 2–5 s entre
+- Primer clic de cada tanda: **5–30 s**.
+- Clics siguientes de la misma tanda: **5–10 s**.
+- Si se abren 5 raffles a la vez: primero 5–30 s, los otros cuatro 5–10 s entre
   cada uno.
 - Si la cola queda vacía y después aparece otro raffle, vuelve a contar como
   primera tanda.
@@ -191,7 +191,7 @@ Los raffles ya procesados mutan sin parar (contador "Cierre en", estado
 - `02-11-2026-19-41`: 3 raffles con contraseña. Deben quedar todos con
   `password-required` y no debe haber clics.
 - `27-10-2026-15-23`: 1 raffle sin contraseña y botón habilitado. Debe esperar
-  5–10 s y pulsar.
+  5–30 s y pulsar.
 - Para probar 5 a la vez, clona el raffle sin contraseña en el DOM. El
   `MutationObserver` los detecta y los añade a la cola.
 - Para evitar que el formulario estático recargue la página durante la prueba,
