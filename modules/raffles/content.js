@@ -16,6 +16,12 @@ const SCAN_MIN_INTERVAL_MS = 1000;
 const SCAN_REPORT_MS = 60000;
 const FIRST_CLICK_DELAY_MS = { min: 5000, max: 30000 };
 const NEXT_CLICK_DELAY_MS = { min: 5000, max: 10000 };
+const REQUIREMENTS_SELECTOR = 'ul[aria-label="Requisitos"]';
+// Color del texto de un requisito cumplido (verde del sitio).
+const FULFILLED_BADGE_COLOR = "rgb(0, 255, 134)";
+// Un input con cualquiera de estas palabras en su etiqueta cuenta como
+// contraseña, use el tipo que use.
+const PASSWORD_HINT_PATTERN = /contrase|password|clave|passcode/i;
 
 let activeState = null;
 
@@ -51,7 +57,7 @@ function readSubtitle(section) {
 }
 
 function readRequirements(section) {
-  return [...section.querySelectorAll('ul[aria-label="Requisitos"] li')]
+  return [...section.querySelectorAll(`${REQUIREMENTS_SELECTOR} li`)]
     .map(textOf)
     .filter(Boolean);
 }
@@ -77,11 +83,55 @@ function findJoinButton(section) {
   return candidate ?? null;
 }
 
+function inputHintsAtPassword(input) {
+  const hints = [
+    input.getAttribute("aria-label"),
+    input.getAttribute("placeholder"),
+    input.getAttribute("title"),
+    input.getAttribute("name"),
+    input.id,
+  ];
+
+  return hints.some((hint) => PASSWORD_HINT_PATTERN.test(hint ?? ""));
+}
+
+function isTextInput(input) {
+  const type = (input.getAttribute("type") ?? "").toLowerCase();
+  return type === "" || type === "text" || type === "password";
+}
+
+// Regla dura: si el raffle pide contraseña, no se participa. La detección es
+// deliberadamente amplia: cuenta cualquier campo de texto de la tarjeta,
+// etiquetado como contraseña o no. Ante la duda, no se participa.
 function findPasswordInput(section) {
+  const inputs = [...section.querySelectorAll("input")];
+
   return (
-    section.querySelector('input[aria-label="Contraseña del raffle"]') ??
-    section.querySelector('form input[type="password"]')
+    inputs.find(inputHintsAtPassword) ??
+    inputs.find((input) => isTextInput(input)) ??
+    null
   );
+}
+
+// Regla dura: cualquier requisito que no esté en verde bloquea la
+// participación. Se decide por el color con que se pinta su texto, no por el
+// texto ni por las clases: una insignia nueva o desconocida en verde pasa;
+// cualquier otro color (rojo, amarillo, gris) o sin color, no. Solo el color
+// calculado decide, sin respaldo por clase: si el sitio acumula clases de
+// colores distintos en la misma insignia, manda lo que se ve en pantalla.
+function isBadgeFulfilled(badge) {
+  return (
+    normalizeText(getComputedStyle(badge).color).toLowerCase() ===
+    FULFILLED_BADGE_COLOR
+  );
+}
+
+function findUnmetRequirement(section) {
+  for (const badge of section.querySelectorAll(`${REQUIREMENTS_SELECTOR} li`)) {
+    if (!isBadgeFulfilled(badge)) return badge;
+  }
+
+  return null;
 }
 
 function readAction(section) {
@@ -187,6 +237,26 @@ export function init(ctx) {
     recordFor(section).skipped = reason;
   }
 
+  // Reglas duras: sin contraseña y con todos los requisitos en verde. Se
+  // comprueban antes de la espera y se releen justo antes del clic: la
+  // contraseña o el color de un requisito pueden cambiar mientras se espera.
+  function skipIfBlocked(section, title) {
+    if (findPasswordInput(section)) {
+      markSkipped(section, "password-required");
+      ctx.log("Raffle omitido, requiere contraseña:", title);
+      return true;
+    }
+
+    const unmetBadge = findUnmetRequirement(section);
+    if (unmetBadge) {
+      markSkipped(section, "requirement-unmet");
+      ctx.log(`Raffle omitido, requisito no cumplido (${textOf(unmetBadge)}):`, title);
+      return true;
+    }
+
+    return false;
+  }
+
   function enqueue(section) {
     if (moduleState.stopped) return;
     if (moduleState.processed.has(section) || moduleState.queued.has(section)) return;
@@ -208,6 +278,10 @@ export function init(ctx) {
 
     await waitForRaffleDelay(delayMs);
     if (moduleState.stopped) return false;
+
+    // Reglas duras releídas tras la espera: la contraseña o un requisito en
+    // otro color pueden aparecer o cambiar mientras se esperaba.
+    if (skipIfBlocked(section, title)) return false;
 
     if (!button.isConnected) {
       markSkipped(section, "no-button");
@@ -311,11 +385,7 @@ export function init(ctx) {
       return false;
     }
 
-    if (findPasswordInput(section)) {
-      markSkipped(section, "password-required");
-      ctx.log("Raffle omitido, requiere contraseña:", title);
-      return false;
-    }
+    if (skipIfBlocked(section, title)) return false;
 
     const button = findJoinButton(section);
     if (!button) {

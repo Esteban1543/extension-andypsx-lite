@@ -58,7 +58,11 @@ Tiene dos módulos independientes:
 ### Raffles
 
 - Detecta todos los `section[aria-label^="Raffle:"]`.
-- **Omite los raffles con contraseña**.
+- **Omite los raffles con contraseña** (cualquier campo de texto de la tarjeta
+  o etiquetado como contraseña).
+- **Omite los raffles con algún requisito que no esté en verde** (Solo Andy,
+  Solo verificados, Solo Sub o cualquiera que aparezca: se decide por color).
+- Las dos reglas anteriores se vuelven a comprobar justo antes del clic.
 - Omite los que ya participaste, no tienen botón o lo tienen deshabilitado.
 - Espera **5–30 s** antes del primer clic de cada tanda.
 - Espera **5–10 s** antes de cada clic siguiente de la misma tanda.
@@ -636,7 +640,7 @@ del splash del sitio explicaba la diferencia 4 vs 5 del informe anterior.
 
 ```bash
 cd /home/manager/Downloads
-zip -r andypsx-extension-v3.0.0.zip andypsx-extension-v1.0.4 \
+zip -r andypsx-extension-v4.0.0.zip andypsx-extension-v1.0.4 \
   -x '*/.git/*' '*/__pycache__/*'
 ```
 
@@ -648,23 +652,25 @@ O en `chrome://extensions` → **"Empaquetar extensión"**.
 
 ## 10. Pruebas
 
-El banco de pruebas vive en `~/Downloads/test-andypsx-extensions-lite` (proyecto
-independiente, no se distribuye con la extensión). Su README explica qué cubre
-cada suite, cómo correrlas y de dónde sale la página de prueba.
+El banco de pruebas vive en `~/helpers/andypsx-tools/raffle-bench/` (proyecto
+independiente, no se distribuye con la extensión). Carga esta extensión sin
+empaquetar en Chromium con un perfil limpio, sirve la copia local del directo
+(`~/helpers/andypsx-tools/proxy/downloads/`) en `127.0.0.1` y nunca toca
+producción: bloquea cualquier petición que no sea localhost y la propia CSP de
+la captura corta scripts, conexiones y envíos. Su README explica qué cubre cada
+suite, cómo correrla y de dónde sale la página de prueba.
 
 Resumen de las suites:
 
 | Suite | Qué valida |
 | --- | --- |
-| `phase0` | Supuestos del banco: debugger con CDP, inyector, muestreo CPU |
-| `det` | Matriz determinista: raffles (todos los caminos), clic, sesión, CSS, módulos, navegación, recarga |
-| `burst` | Ráfagas de 5/10 raffles y cascadas con ruido |
-| `fuzz` | Escenarios aleatorios con semilla, reproducibles |
-| `session` | Ventana de calentamiento de 5 min en tiempo real |
-| `bg` | Background con la API chrome simulada, incluido el presupuesto de 30 s del clic confiable |
-| `multi` | 20 perfiles en paralelo (multi-pestaña/multi-navegador) |
-| `soak` | 30 min con raffles aleatorios: fugas y deriva de CPU |
-| `perf` | CPU por proceso y métricas del hilo principal, comparando commits |
+| `smoke` | El banco funciona: extensión cargada, sesión en la copia local, clic confiable vía CDP, cero peticiones externas |
+| `A` | Matriz de requisitos: todas las insignias en verde → clic; cualquier color distinto (rojo, amarillo, gris, sin color) → omisión |
+| `P` | Contraseñas en todos los formatos del sitio (incluido `type="text"` con «Contraseña del sorteo») → omisión; el panel SUBS/VIP nunca se pulsa |
+| `B` | Requisitos y contraseñas que cambian durante la espera → se releen antes del clic |
+| `C` | Tandas: raffles mezclados (válidos y bloqueados) en orden del DOM, tiempos de espera, omisiones sin consumir espera |
+| `D` | Regresión: ya participado, botón deshabilitado o retirado, interacción con las reglas duras |
+| modos | Toda la matriz corre con clic confiable y con clic sintético, y con pestañas en segundo plano |
 
 Con `debug` activado, el módulo raffles reporta `Escaneos en el último minuto`
 para comprobar la frecuencia real de escaneo:

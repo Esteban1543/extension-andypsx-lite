@@ -1,16 +1,23 @@
 # Módulo Raffles
 
-Detecta los raffles activos del directo y pulsa `Participar` en los que no
-tienen contraseña. Procesa los raffles de uno en uno, con esperas aleatorias y
-clic humano.
+Detecta los raffles activos del directo y pulsa `Participar` en los que cumplen
+dos reglas duras: **sin contraseña** y **con todos los requisitos en verde**.
+Procesa los raffles de uno en uno, con esperas aleatorias y clic humano.
 
 ## Qué detecta
 
 - Contenedor activo: `section[aria-label^="Raffle:"]`.
 - Botón: `form button[type="submit"]` o un botón cuyo texto contenga
   `particip`.
-- Contraseña: `input[aria-label="Contraseña del raffle"]` o
-  `form input[type="password"]`.
+- Contraseña: cualquier `input` de texto de la tarjeta (`type` text, password o
+  sin tipo) o cualquier `input` cuya etiqueta (`aria-label`, `placeholder`,
+  `title`, `name`, `id`) mencione contraseña, password o clave. La detección es
+  deliberadamente amplia: ante la duda, no se participa.
+- Requisitos: los `li` de `ul[aria-label="Requisitos"]`. Un requisito cuenta
+  como cumplido solo si está en verde (color con que se pinta su texto:
+  `#00ff86`). Cualquier otro color (rojo, amarillo, gris) o sin color bloquea
+  el raffle. Se decide por color, no por texto: una insignia nueva o
+  desconocida en verde pasa.
 - El historial `section[aria-labelledby="tus-raffles-directo"]` no se trata como
   raffle activo.
 - Puede haber cero, uno o varios raffles. Se procesan todos, en orden del DOM.
@@ -20,6 +27,7 @@ clic humano.
 No se pulsa `Participar` si:
 
 - el raffle tiene contraseña → `skipped: "password-required"`;
+- algún requisito no está en verde → `skipped: "requirement-unmet"`;
 - ya aparece como participado → `already`;
 - no hay botón → `no-button`;
 - el botón está deshabilitado → `button-disabled`;
@@ -27,8 +35,10 @@ No se pulsa `Participar` si:
   `not-clickable`;
 - ocurre un error → `error`.
 
-Los raffles con contraseña se omiten antes de esperar. No consumen la espera del
-primer clic.
+Los raffles con contraseña o con un requisito fuera de verde se omiten antes de
+esperar. No consumen la espera del primer clic. Las dos reglas duras se vuelven
+a comprobar justo antes del clic: si la contraseña o un requisito en otro color
+aparecen o cambian durante la espera, el raffle se omite sin pulsar.
 
 ## Esperas
 
@@ -167,6 +177,7 @@ chrome.storage.local.set({ debug: true });
 [raffles] Raffles activos: 3.
 [raffles] Detectado: SOLO ANDY SORTEO 10$ CASH - 30 GANADORES
 [raffles] Raffle omitido, requiere contraseña: SOLO ANDY SORTEO 10$ CASH...
+[raffles] Raffle omitido, requisito no cumplido (Solo Sub): Raffle 5 × $5
 [raffles] Esperando 7.3s antes de participar: Raffle 5 × $5
 [raffles] Clic en Participar: Raffle 5 × $5
 [raffles] Escaneos en el último minuto: 4.
@@ -188,16 +199,30 @@ Los raffles ya procesados mutan sin parar (contador "Cierre en", estado
 
 ## Prueba local
 
-- `02-11-2026-19-41`: 3 raffles con contraseña. Deben quedar todos con
-  `password-required` y no debe haber clics.
-- `27-10-2026-15-23`: 1 raffle sin contraseña y botón habilitado. Debe esperar
-  5–30 s y pulsar.
-- Para probar 5 a la vez, clona el raffle sin contraseña en el DOM. El
+Las capturas del directo están en
+`~/helpers/andypsx-tools/proxy/downloads/` y se sirven con
+`uv run download_offline.py --serve` (puerto 8765). Última captura probada:
+`01-12-2026-14-46` (1 raffle con «Solo Andy» en verde y el panel SUBS/VIP con
+su campo de contraseña).
+
+- Raffle con requisitos en verde y sin contraseña: espera 5–30 s y pulsa.
+- Con un requisito en rojo (cambia las clases del `li` a
+  `bg-[rgba(255,84,84,0.1)] text-[#ff5454]` en DevTools): se omite con
+  `requirement-unmet`, sin clic.
+- El panel SUBS/VIP nunca se pulsa: no es un raffle y su botón está
+  deshabilitado.
+- Para probar varios a la vez, clona el raffle en el DOM. El
   `MutationObserver` los detecta y los añade a la cola.
 - Para evitar que el formulario estático recargue la página durante la prueba,
   intercepta el `click` y ejecuta `preventDefault()`.
 
+La matriz completa de escenarios (requisitos en verde/rojo, contraseñas de
+todos los formatos, cambios durante la espera, tandas) corre automatizada en
+`~/helpers/andypsx-tools/raffle-bench/`.
+
 ## Mantenimiento
 
 Si cambian los textos o la estructura, actualiza los selectores por `aria-label`
-y el texto del botón. El módulo no depende de clases Tailwind.
+y el texto del botón. El estado de un requisito se lee del color con que se
+pinta su texto (`rgb(0, 255, 134)`); si el sitio cambia la paleta, actualiza
+`FULFILLED_BADGE_COLOR` en `content.js`.
