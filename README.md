@@ -60,8 +60,11 @@ Tiene dos módulos independientes:
 - Detecta todos los `section[aria-label^="Raffle:"]`.
 - **Omite los raffles con contraseña** (cualquier campo de texto de la tarjeta
   o etiquetado como contraseña).
-- **Omite los raffles con algún requisito que no esté en verde** (Solo Andy,
-  Solo verificados, Solo Sub o cualquiera que aparezca: se decide por color).
+- **Deja en espera los raffles con algún requisito que no esté en verde**
+  (Solo Andy, Solo verificados, Solo Sub o cualquiera que aparezca: se decide
+  por color) y participa en cuanto todos pasen a verde. El sitio pinta la
+  tarjeta antes de saber si cumples los requisitos, así que una insignia puede
+  verse roja un momento y pasar a verde.
 - Las dos reglas anteriores se vuelven a comprobar justo antes del clic.
 - Omite los que ya participaste, no tienen botón o lo tienen deshabilitado.
 - Espera **5–30 s** antes del primer clic de cada tanda.
@@ -640,7 +643,7 @@ del splash del sitio explicaba la diferencia 4 vs 5 del informe anterior.
 
 ```bash
 cd /home/manager/Downloads
-zip -r andypsx-extension-v4.0.0.zip andypsx-extension-v1.0.4 \
+zip -r andypsx-extension-v4.1.0.zip andypsx-extension-v1.0.4 \
   -x '*/.git/*' '*/__pycache__/*'
 ```
 
@@ -665,11 +668,13 @@ Resumen de las suites:
 | Suite | Qué valida |
 | --- | --- |
 | `smoke` | El banco funciona: extensión cargada, sesión en la copia local, clic confiable vía CDP, cero peticiones externas |
-| `A` | Matriz de requisitos: todas las insignias en verde → clic; cualquier color distinto (rojo, amarillo, gris, sin color) → omisión |
+| `A` | Matriz de requisitos: todas las insignias en verde → clic; cualquier color distinto (rojo, amarillo, gris, sin color) → en espera sin clic |
 | `P` | Contraseñas en todos los formatos del sitio (incluido `type="text"` con «Contraseña del sorteo») → omisión; el panel SUBS/VIP nunca se pulsa |
 | `B` | Requisitos y contraseñas que cambian durante la espera → se releen antes del clic |
 | `C` | Tandas: raffles mezclados (válidos y bloqueados) en orden del DOM, tiempos de espera, omisiones sin consumir espera |
-| `D` | Regresión: ya participado, botón deshabilitado o retirado, interacción con las reglas duras |
+| `D` | Regresión: ya participado, botón retirado, interacción con las reglas duras |
+| `H` | Raffles en espera: insignia que pasa de rojo a verde (cambio de clase, nodo nuevo o con transición), botón que se habilita, pestañas ocultas, CPU con ruido, contraseña que aparece |
+| `R` | Capturas reales intactas (`--snapshot`): requisitos en rojo, contraseñas y raffles válidos |
 | modos | Toda la matriz corre con clic confiable y con clic sintético, y con pestañas en segundo plano |
 
 Con `debug` activado, el módulo raffles reporta `Escaneos en el último minuto`

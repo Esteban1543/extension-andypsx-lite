@@ -22,23 +22,48 @@ Procesa los raffles de uno en uno, con esperas aleatorias y clic humano.
   raffle activo.
 - Puede haber cero, uno o varios raffles. Se procesan todos, en orden del DOM.
 
-## Omisiones
+## Omisiones y esperas
 
-No se pulsa `Participar` si:
+No se pulsa `Participar` (omisión definitiva) si:
 
 - el raffle tiene contraseña → `skipped: "password-required"`;
-- algún requisito no está en verde → `skipped: "requirement-unmet"`;
 - ya aparece como participado → `already`;
 - no hay botón → `no-button`;
-- el botón está deshabilitado → `button-disabled`;
-- el botón desaparece o no se puede pulsar tras la espera → `no-button` o
-  `not-clickable`;
+- el botón desaparece tras la espera → `no-button`;
+- el clic no se puede completar → `not-clickable`;
 - ocurre un error → `error`.
 
-Los raffles con contraseña o con un requisito fuera de verde se omiten antes de
-esperar. No consumen la espera del primer clic. Las dos reglas duras se vuelven
-a comprobar justo antes del clic: si la contraseña o un requisito en otro color
-aparecen o cambian durante la espera, el raffle se omite sin pulsar.
+Quedan **en espera** (`skipped` anotado y `waiting: true`) sin consumir la
+espera del primer clic:
+
+- algún requisito no está en verde → `requirement-unmet`;
+- el botón está deshabilitado → `button-disabled`.
+
+El motivo es real: el sitio pinta la tarjeta antes de saber si cumples los
+requisitos, así que una insignia puede verse roja un momento y pasar a verde.
+Un raffle en espera se vigila y participa en cuanto se cumplen todas las
+condiciones; si nunca se cumplen, se queda en espera sin clic.
+
+Las dos reglas duras (contraseña y requisitos en verde) se vuelven a comprobar
+justo antes del clic: si la contraseña aparece durante la espera, el raffle se
+omite para siempre; si un requisito pasa a otro color, vuelve a espera.
+
+## Raffles en espera
+
+Un raffle en espera (requisito sin cumplir o botón deshabilitado):
+
+- conserva su observer propio, que solo mira la lista de requisitos, el
+  formulario y el botón de su tarjeta: los contadores y el resto del contenido
+  cambian sin parar y reaccionar a eso era la fuente original del alto uso de
+  CPU. El observer escucha `class`, `style`, `title` y `disabled`.
+- re-revisa con un debounce de 500 ms (`HELD_RECHECK_DEBOUNCE_MS`), para que la
+  transición de color del sitio termine antes de leer el color calculado.
+- además, cada escaneo (incluido el latido de 30 s del background) re-revisa
+  todos los raffles en espera, por si un cambio no disparó mutaciones.
+- al re-revisar: si la tarjeta desapareció, hay contraseña o no hay botón →
+  omisión definitiva; si todo está en verde y el botón se habilita → entra en
+  la cola normal (primera tanda 5–30 s si la cola estaba vacía; si no, 5–10 s)
+  y el máximo sigue siendo **1 clic por raffle**.
 
 ## Esperas
 
@@ -123,7 +148,8 @@ memoria:
   id: "r1",
   delayMs: 7341,
   clicked: true,
-  skipped: null
+  skipped: null,
+  waiting: false
 }
 ```
 
@@ -177,7 +203,8 @@ chrome.storage.local.set({ debug: true });
 [raffles] Raffles activos: 3.
 [raffles] Detectado: SOLO ANDY SORTEO 10$ CASH - 30 GANADORES
 [raffles] Raffle omitido, requiere contraseña: SOLO ANDY SORTEO 10$ CASH...
-[raffles] Raffle omitido, requisito no cumplido (Solo Sub): Raffle 5 × $5
+[raffles] Raffle en espera, requisito no cumplido (Solo VIP): Raffle 5 × $5
+[raffles] Raffle en espera ya participable: Raffle 5 × $5
 [raffles] Esperando 7.3s antes de participar: Raffle 5 × $5
 [raffles] Clic en Participar: Raffle 5 × $5
 [raffles] Escaneos en el último minuto: 4.
@@ -188,9 +215,12 @@ chrome.storage.local.set({ debug: true });
 Los raffles ya procesados mutan sin parar (contador "Cierre en", estado
 "Sorteando", listas de ganadores, animaciones). Por eso:
 
-- El `MutationObserver` ignora los cambios dentro de raffles ya procesados.
-  Solo reacciona a raffles que aparecen o desaparecen y a cambios en raffles
-  pendientes (donde el botón aún puede aparecer o habilitarse).
+- El `MutationObserver` general ignora los cambios dentro de raffles ya
+  procesados. Solo reacciona a raffles que aparecen o desaparecen y a cambios
+  en raffles pendientes (donde el botón aún puede aparecer o habilitarse).
+- Los raffles en espera también cuentan como procesados para ese filtro: su
+  observer propio solo reacciona a la lista de requisitos, el formulario y el
+  botón, y con debounce de 500 ms.
 - Nunca hay dos escaneos en menos de 1 s (`SCAN_MIN_INTERVAL_MS`).
 - Los raffles procesados se releen con el snapshot anterior; no se vuelve a
   leer su DOM.
@@ -202,22 +232,24 @@ Los raffles ya procesados mutan sin parar (contador "Cierre en", estado
 Las capturas del directo están en
 `~/helpers/andypsx-tools/proxy/downloads/` y se sirven con
 `uv run download_offline.py --serve` (puerto 8765). Última captura probada:
-`01-12-2026-14-46` (1 raffle con «Solo Andy» en verde y el panel SUBS/VIP con
-su campo de contraseña).
+`01-12-2026-17-13` (raffle «Solo VIP» en rojo con botón habilitado y raffle con
+contraseña; la anterior `01-12-2026-14-46` tiene 2 raffles en verde).
 
 - Raffle con requisitos en verde y sin contraseña: espera 5–30 s y pulsa.
-- Con un requisito en rojo (cambia las clases del `li` a
-  `bg-[rgba(255,84,84,0.1)] text-[#ff5454]` en DevTools): se omite con
-  `requirement-unmet`, sin clic.
-- El panel SUBS/VIP nunca se pulsa: no es un raffle y su botón está
-  deshabilitado.
+- Raffle «Solo VIP» en rojo: queda en espera (`requirement-unmet`), sin clic.
+  Si en DevTools cambias las clases del `li` a
+  `bg-[rgba(0,255,134,0.1)] text-[#00ff86]`, espera medio segundo y participa.
+- El raffle con contraseña se omite para siempre.
+- El panel SUBS/VIP (cuando existe en la captura) nunca se pulsa: no es un
+  raffle y su botón está deshabilitado.
 - Para probar varios a la vez, clona el raffle en el DOM. El
   `MutationObserver` los detecta y los añade a la cola.
 - Para evitar que el formulario estático recargue la página durante la prueba,
   intercepta el `click` y ejecuta `preventDefault()`.
 
 La matriz completa de escenarios (requisitos en verde/rojo, contraseñas de
-todos los formatos, cambios durante la espera, tandas) corre automatizada en
+todos los formatos, cambios durante la espera, tandas, raffles que pasan de
+rojo a verde) corre automatizada en
 `~/helpers/andypsx-tools/raffle-bench/`.
 
 ## Mantenimiento

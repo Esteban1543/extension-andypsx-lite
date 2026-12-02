@@ -22,6 +22,10 @@ const FULFILLED_BADGE_COLOR = "rgb(0, 255, 134)";
 // Un input con cualquiera de estas palabras en su etiqueta cuenta como
 // contraseña, use el tipo que use.
 const PASSWORD_HINT_PATTERN = /contrase|password|clave|passcode/i;
+// Un raffle en espera (requisito sin cumplir o botón deshabilitado) se
+// re-revisa tras este margen desde su último cambio, para que la transición
+// de color del sitio termine antes de leer el color calculado.
+const HELD_RECHECK_DEBOUNCE_MS = 500;
 
 let activeState = null;
 
@@ -134,6 +138,32 @@ function findUnmetRequirement(section) {
   return null;
 }
 
+// ¿Este nodo forma parte de la lista de requisitos o del formulario del
+// botón? De un raffle en espera solo interesa eso: el resto de la tarjeta
+// (contadores, estado, listas) cambia sin parar y reaccionar a todo era la
+// fuente original del problema de CPU.
+const HOLD_WATCH_SELECTOR = `${REQUIREMENTS_SELECTOR}, form, button, li`;
+
+function isHoldNode(node) {
+  if (!node || node.nodeType !== 1) return false;
+  if (node.matches?.(HOLD_WATCH_SELECTOR)) return true;
+  return Boolean(node.closest?.(HOLD_WATCH_SELECTOR));
+}
+
+function isHoldRelevantMutation(mutation) {
+  if (isHoldNode(mutation.target)) return true;
+
+  for (const node of mutation.addedNodes) {
+    if (isHoldNode(node)) return true;
+  }
+
+  for (const node of mutation.removedNodes) {
+    if (isHoldNode(node)) return true;
+  }
+
+  return false;
+}
+
 function readAction(section) {
   const button = findJoinButton(section);
   if (!button) return null;
@@ -212,6 +242,9 @@ export function init(ctx) {
     processing: false,
     stopped: false,
     batchHasClick: false,
+    // Raffles en espera: requisito sin cumplir o botón deshabilitado. Clave:
+    // la sección; valor: observer propio + timer de re-revisión.
+    held: new Map(),
   };
 
   activeState = moduleState;
@@ -225,6 +258,7 @@ export function init(ctx) {
         delayMs: null,
         clicked: false,
         skipped: null,
+        waiting: false,
       };
       moduleState.nextId += 1;
       moduleState.records.set(section, record);
@@ -240,6 +274,8 @@ export function init(ctx) {
   // Reglas duras: sin contraseña y con todos los requisitos en verde. Se
   // comprueban antes de la espera y se releen justo antes del clic: la
   // contraseña o el color de un requisito pueden cambiar mientras se espera.
+  // La contraseña descarta el raffle para siempre; un requisito sin cumplir
+  // lo deja en espera (holdRaffle) hasta que todos pasen a verde.
   function skipIfBlocked(section, title) {
     if (findPasswordInput(section)) {
       markSkipped(section, "password-required");
@@ -249,12 +285,117 @@ export function init(ctx) {
 
     const unmetBadge = findUnmetRequirement(section);
     if (unmetBadge) {
-      markSkipped(section, "requirement-unmet");
-      ctx.log(`Raffle omitido, requisito no cumplido (${textOf(unmetBadge)}):`, title);
+      holdRaffle(section, title, "requirement-unmet", textOf(unmetBadge));
       return true;
     }
 
     return false;
+  }
+
+  // Un raffle con un requisito sin cumplir o el botón deshabilitado no se
+  // descarta: queda en espera. El sitio pinta la tarjeta antes de saber si
+  // cumples los requisitos (rojo un momento y luego verde), así que se
+  // vigila solo lo que puede cambiar la decisión (requisitos, formulario,
+  // botón) y se re-revisa con debounce. Sigue en "processed" para que el
+  // observer general del aside ignore sus contadores.
+  function holdRaffle(section, title, reason, badgeText) {
+    if (moduleState.stopped || moduleState.held.has(section)) return;
+
+    const record = recordFor(section);
+    record.skipped = reason;
+    record.waiting = true;
+
+    if (reason === "button-disabled") {
+      ctx.log("Raffle en espera, botón deshabilitado:", title);
+    } else {
+      ctx.log(`Raffle en espera, requisito no cumplido (${badgeText}):`, title);
+    }
+
+    const entry = { observer: null, timer: null };
+    moduleState.held.set(section, entry);
+
+    entry.observer = new MutationObserver((mutations) => {
+      if (mutations.some(isHoldRelevantMutation)) scheduleHeldRecheck(section);
+    });
+
+    entry.observer.observe(section, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "style", "title", "disabled"],
+    });
+  }
+
+  function releaseHeld(section) {
+    const entry = moduleState.held.get(section);
+    if (!entry) return;
+
+    moduleState.held.delete(section);
+    entry.observer.disconnect();
+    window.clearTimeout(entry.timer);
+    recordFor(section).waiting = false;
+  }
+
+  function scheduleHeldRecheck(section) {
+    const entry = moduleState.held.get(section);
+    if (!entry) return;
+
+    window.clearTimeout(entry.timer);
+    entry.timer = window.setTimeout(() => {
+      entry.timer = null;
+      if (!moduleState.stopped) recheckHeld(section);
+    }, HELD_RECHECK_DEBOUNCE_MS);
+  }
+
+  // Re-evaluación completa de un raffle en espera: todo en verde, sin
+  // contraseña y con botón lo devuelve a la cola; los bloqueos definitivos
+  // lo liberan. Los mensajes de omisión definitiva replican los del primer
+  // procesado (processRaffle): misma regla, mismo registro.
+  function recheckHeld(section) {
+    if (!moduleState.held.has(section) || moduleState.stopped) return;
+
+    if (!section.isConnected) {
+      releaseHeld(section);
+      return;
+    }
+
+    const title = readTitle(section);
+
+    if (looksAlreadyParticipating(section)) {
+      markSkipped(section, "already");
+      ctx.log("Raffle ya participado:", title);
+      releaseHeld(section);
+      return;
+    }
+
+    if (findPasswordInput(section)) {
+      markSkipped(section, "password-required");
+      ctx.log("Raffle omitido, requiere contraseña:", title);
+      releaseHeld(section);
+      return;
+    }
+
+    // Sigue sin cumplir un requisito: en espera, sin log nuevo.
+    if (findUnmetRequirement(section)) return;
+
+    const button = findJoinButton(section);
+    if (!button) {
+      markSkipped(section, "no-button");
+      ctx.log("Raffle omitido, sin botón Participar:", title);
+      releaseHeld(section);
+      return;
+    }
+
+    // Botón aún deshabilitado: en espera.
+    if (isButtonDisabled(button)) return;
+
+    ctx.log("Raffle en espera ya participable:", title);
+    releaseHeld(section);
+
+    // Vuelve a la cola como si acabara de aparecer: la cola decide la espera
+    // (primera tanda o siguiente) y el máximo sigue siendo 1 clic.
+    moduleState.processed.delete(section);
+    enqueue(section);
   }
 
   function enqueue(section) {
@@ -290,8 +431,7 @@ export function init(ctx) {
     }
 
     if (isButtonDisabled(button)) {
-      markSkipped(section, "button-disabled");
-      ctx.log("Raffle omitido, botón deshabilitado tras la espera:", title);
+      holdRaffle(section, title, "button-disabled", null);
       return false;
     }
 
@@ -395,8 +535,7 @@ export function init(ctx) {
     }
 
     if (isButtonDisabled(button)) {
-      markSkipped(section, "button-disabled");
-      ctx.log("Raffle omitido, botón deshabilitado:", title);
+      holdRaffle(section, title, "button-disabled", null);
       return false;
     }
 
@@ -469,6 +608,7 @@ export function init(ctx) {
     for (const [section, snapshot] of moduleState.tracked) {
       if (!currentSections.has(section)) {
         removed.push(snapshot);
+        releaseHeld(section);
       }
     }
 
@@ -500,6 +640,12 @@ export function init(ctx) {
 
     for (const section of currentSections.keys()) {
       enqueue(section);
+    }
+
+    // Re-revisión de los raffles en espera: refuerzo al observer propio por
+    // si un cambio de color no disparó mutaciones (transiciones de estilo).
+    for (const section of [...moduleState.held.keys()]) {
+      recheckHeld(section);
     }
   }
 
@@ -623,6 +769,12 @@ export function destroy() {
   moduleState.observer?.disconnect();
   moduleState.guardObserver?.disconnect();
   window.clearTimeout(moduleState.scanTimer);
+
+  for (const entry of moduleState.held.values()) {
+    entry.observer.disconnect();
+    window.clearTimeout(entry.timer);
+  }
+  moduleState.held.clear();
 
   if (moduleState.scanListener) {
     try {
